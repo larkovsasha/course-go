@@ -35,7 +35,6 @@ func NewTripMetrics(meterProvider metric.MeterProvider, trips activeTrips) (*Tri
 	registration, err := meter.RegisterCallback(func(ctx context.Context, observer metric.Observer) error {
 		count, err := trips.CountActive(ctx)
 		if err != nil {
-			observer.ObserveInt64(active, 0)
 			return nil
 		}
 		observer.ObserveInt64(active, count)

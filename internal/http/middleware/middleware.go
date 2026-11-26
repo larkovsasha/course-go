@@ -135,7 +135,7 @@ func Logging(next http.Handler, logger *slog.Logger) http.Handler {
 				"method", r.Method,
 				"route", routePattern(r),
 				"status", status,
-				"duration_ms", time.Since(startedAt).Seconds(),
+				"duration_ms", time.Since(startedAt).Milliseconds(),
 			)
 		}()
 		next.ServeHTTP(writer, r)
