@@ -14,13 +14,17 @@ import (
 	createhandler "github.com/larkovsasha/course-go/internal/http/trip/create"
 	finishhandler "github.com/larkovsasha/course-go/internal/http/trip/finish"
 	gethandler "github.com/larkovsasha/course-go/internal/http/trip/get"
+	"github.com/larkovsasha/course-go/internal/http/trip/positioncreate"
+	"github.com/larkovsasha/course-go/internal/http/trip/positionlist"
 )
 
 type Handler struct {
-	create *createhandler.Handler
-	get    *gethandler.Handler
-	finish *finishhandler.Handler
-	health *health.Handler
+	create         *createhandler.Handler
+	get            *gethandler.Handler
+	finish         *finishhandler.Handler
+	health         *health.Handler
+	createPosition *positioncreate.Handler
+	listPositions  *positionlist.Handler
 }
 
 func NewHandler(
@@ -28,8 +32,17 @@ func NewHandler(
 	get *gethandler.Handler,
 	finish *finishhandler.Handler,
 	health *health.Handler,
+	createPosition *positioncreate.Handler,
+	listPositions *positionlist.Handler,
 ) *Handler {
-	return &Handler{create: create, get: get, finish: finish, health: health}
+	return &Handler{
+		create:         create,
+		get:            get,
+		finish:         finish,
+		health:         health,
+		createPosition: createPosition,
+		listPositions:  listPositions,
+	}
 }
 
 func (h *Handler) CreateTrip(w http.ResponseWriter, r *http.Request, params api.CreateTripParams) {
@@ -42,6 +55,14 @@ func (h *Handler) GetTrip(w http.ResponseWriter, r *http.Request, tripID api.Tri
 
 func (h *Handler) FinishTrip(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
 	h.finish.Handle(w, r, tripID)
+}
+
+func (h *Handler) CreateTripPosition(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
+	h.createPosition.Handle(w, r, tripID)
+}
+
+func (h *Handler) ListTripPositions(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
+	h.listPositions.Handle(w, r, tripID)
 }
 
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
