@@ -18,9 +18,22 @@ func ToAPI(value domaintrip.Trip) api.Trip {
 			Latitude:  value.EndLatitude,
 			Longitude: value.EndLongitude,
 		},
-		Price:      value.Price,
-		Status:     api.TripStatus(value.Status),
-		StartedAt:  value.StartedAt,
-		FinishedAt: value.FinishedAt,
+		Price:          value.Price,
+		Status:         api.TripStatus(value.Status),
+		StartedAt:      value.StartedAt,
+		FinishedAt:     value.FinishedAt,
+		LastPositionAt: value.LastPositionAt,
+	}
+}
+
+func PositionToAPI(value domaintrip.Position) api.TripPosition {
+	return api.TripPosition{
+		Id:         value.ID,
+		TripId:     value.TripID,
+		RecordedAt: value.RecordedAt,
+		Coordinates: api.Coordinates{
+			Latitude:  value.Latitude,
+			Longitude: value.Longitude,
+		},
 	}
 }

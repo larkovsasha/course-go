@@ -12,6 +12,7 @@ package finish_test
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
 	uuid "github.com/google/uuid"
 	trip "github.com/larkovsasha/course-go/internal/domain/trip"
@@ -43,11 +44,12 @@ func (m *MocktripRepository) EXPECT() *MocktripRepositoryMockRecorder {
 }
 
 // Finish mocks base method.
-func (m *MocktripRepository) Finish(ctx context.Context, value trip.Trip) error {
+func (m *MocktripRepository) Finish(ctx context.Context, value trip.Trip) (*time.Time, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Finish", ctx, value)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(*time.Time)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // Finish indicates an expected call of Finish.

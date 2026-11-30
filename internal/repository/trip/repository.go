@@ -39,6 +39,7 @@ func (r *Repository) GetByID(ctx context.Context, id uuid.UUID) (domaintrip.Trip
 		"status",
 		"started_at",
 		"finished_at",
+		"last_position_at",
 		"created_at",
 		"updated_at",
 	).
@@ -67,6 +68,7 @@ func (r *Repository) GetByID(ctx context.Context, id uuid.UUID) (domaintrip.Trip
 		&result.Status,
 		&result.StartedAt,
 		&result.FinishedAt,
+		&result.LastPositionAt,
 		&result.CreatedAt,
 		&result.UpdatedAt,
 	)
@@ -138,32 +140,37 @@ func (r *Repository) Create(ctx context.Context, value domaintrip.Trip) error {
 	return nil
 }
 
-func (r *Repository) Finish(ctx context.Context, value domaintrip.Trip) error {
+func (r *Repository) Finish(ctx context.Context, value domaintrip.Trip) (*time.Time, error) {
 	executor := postgres.GetExecutor(ctx, r.pool)
 	query := sq.Update("trips").
 		Set("updated_at", value.UpdatedAt).
 		Set("finished_at", value.FinishedAt).
 		Set("status", value.Status).
 		Where(sq.Eq{"id": value.ID, "status": domaintrip.Active}).
+		Suffix("RETURNING last_position_at").
 		PlaceholderFormat(sq.Dollar)
 
 	querySQL, args, err := query.ToSql()
 	if err != nil {
-		return fmt.Errorf("build finish trip query: %w", err)
+		return nil, fmt.Errorf("build finish trip query: %w", err)
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
-	tag, err := executor.Exec(queryCtx, querySQL, args...)
+	var lastPositionAt *time.Time
+	err = executor.QueryRow(queryCtx, querySQL, args...).Scan(&lastPositionAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, r.activeTripUpdateError(ctx, value.ID)
+	}
 	if err != nil {
-		return fmt.Errorf("finish trip: %w", err)
+		return nil, fmt.Errorf("finish trip: %w", err)
 	}
-	if tag.RowsAffected() != 0 {
-		return nil
-	}
+	return lastPositionAt, nil
+}
 
-	if _, err := r.GetByID(ctx, value.ID); err != nil {
+func (r *Repository) activeTripUpdateError(ctx context.Context, id uuid.UUID) error {
+	if _, err := r.GetByID(ctx, id); err != nil {
 		return err
 	}
 

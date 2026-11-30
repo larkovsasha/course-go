@@ -16,7 +16,7 @@ func TestUsecaseExecuteConcurrentFinish(t *testing.T) {
 	executeFinishTransaction(dependencies.txManager)
 	id := uuid.New()
 	dependencies.tripRepo.EXPECT().GetByID(gomock.Any(), id).Return(trip.Trip{ID: id, Status: trip.Active}, nil)
-	dependencies.tripRepo.EXPECT().Finish(gomock.Any(), gomock.Any()).Return(trip.ErrTripCompleted)
+	dependencies.tripRepo.EXPECT().Finish(gomock.Any(), gomock.Any()).Return(nil, trip.ErrTripCompleted)
 	result, err := dependencies.usecase.Execute(context.Background(), id)
 	if !errors.Is(err, trip.ErrTripCompleted) || result != (trip.Trip{}) {
 		t.Errorf("Execute() = (%+v, %v), want empty trip and completed error", result, err)
@@ -35,7 +35,7 @@ func TestUsecaseExecuteCommitFailure(t *testing.T) {
 			return commitErr
 		})
 	dependencies.tripRepo.EXPECT().GetByID(gomock.Any(), id).Return(trip.Trip{ID: id, Status: trip.Active}, nil)
-	dependencies.tripRepo.EXPECT().Finish(gomock.Any(), gomock.Any()).Return(nil)
+	dependencies.tripRepo.EXPECT().Finish(gomock.Any(), gomock.Any()).Return(nil, nil)
 	dependencies.historyRepo.EXPECT().Add(gomock.Any(), gomock.Any()).Return(nil)
 	result, err := dependencies.usecase.Execute(context.Background(), id)
 	if !errors.Is(err, commitErr) || result != (trip.Trip{}) {

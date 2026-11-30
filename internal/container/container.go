@@ -4,16 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/larkovsasha/course-go/internal/config"
+	"github.com/larkovsasha/course-go/internal/gateway/push"
 	"github.com/larkovsasha/course-go/internal/http/health"
 	"github.com/larkovsasha/course-go/internal/http/router"
 	createhandler "github.com/larkovsasha/course-go/internal/http/trip/create"
 	finishhandler "github.com/larkovsasha/course-go/internal/http/trip/finish"
 	gethandler "github.com/larkovsasha/course-go/internal/http/trip/get"
+	createpositionhandler "github.com/larkovsasha/course-go/internal/http/trip/positioncreate"
+	listpositionshandler "github.com/larkovsasha/course-go/internal/http/trip/positionlist"
 	"github.com/larkovsasha/course-go/internal/infra/postgres"
 	"github.com/larkovsasha/course-go/internal/infra/postgres/transaction"
 	"github.com/larkovsasha/course-go/internal/infra/telemetry"
@@ -21,16 +24,19 @@ import (
 	createusecase "github.com/larkovsasha/course-go/internal/usecase/trip/create"
 	finishusecase "github.com/larkovsasha/course-go/internal/usecase/trip/finish"
 	getusecase "github.com/larkovsasha/course-go/internal/usecase/trip/get"
+	createpositionusecase "github.com/larkovsasha/course-go/internal/usecase/trip/positioncreate"
+	listpositionsusecase "github.com/larkovsasha/course-go/internal/usecase/trip/positionlist"
 	"github.com/larkovsasha/course-go/internal/worker/idempotencycleanup"
+	"github.com/larkovsasha/course-go/internal/worker/positions"
 )
 
 type Container struct {
 	server          *http.Server
-	cleanupWorker   *idempotencycleanup.Worker
-	closeDatabase   func()
-	shutdwonTimeout time.Duration
-	telemetry       *telemetry.Telemetry
-	tripMetrics     *telemetry.TripMetrics
+	runCleanup      func(context.Context)
+	runPositions    func(context.Context, context.Context)
+	closeResources  func(context.Context)
+	logger          *slog.Logger
+	shutdownTimeout time.Duration
 }
 
 func New(ctx context.Context, cfg *config.Config) (*Container, error) {
@@ -64,12 +70,44 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		_ = serviceTelemetry.Shutdown(ctx)
 		return nil, err
 	}
+	closeTripResources := func(ctx context.Context) {
+		if err := errors.Join(tripMetrics.Close(), serviceTelemetry.Shutdown(ctx)); err != nil {
+			serviceTelemetry.Logger.ErrorContext(ctx, "stop telemetry", "error", err)
+		}
+		pool.Close()
+	}
 	httpMetrics, err := telemetry.NewHTTPMetrics(serviceTelemetry.MeterProvider)
 	if err != nil {
-		_ = tripMetrics.Close()
-		pool.Close()
-		_ = serviceTelemetry.Shutdown(ctx)
+		closeTripResources(ctx)
 		return nil, err
+	}
+	positionMetrics, err := telemetry.NewPositionMetrics(serviceTelemetry.MeterProvider)
+	if err != nil {
+		closeTripResources(ctx)
+		return nil, err
+	}
+	positionConfig := &cfg.Positions
+	pushGateway := push.New(positionConfig.PushHTTPURL, positionConfig.PushRequestTimeout)
+	positionPool := positions.New(positions.Settings{
+		CheckInterval:  positionConfig.CheckInterval,
+		StaleAfter:     positionConfig.StaleAfter,
+		RequestTimeout: positionConfig.PushRequestTimeout,
+		Workers:        positionConfig.Workers,
+		QueueSize:      positionConfig.QueueSize,
+		ScanBatchSize:  positionConfig.ScanBatchSize,
+	}, tripRepo, pushGateway, positionMetrics, serviceTelemetry.TracerProvider.Tracer("trip-service/positions"), serviceTelemetry.Logger)
+	positionRegistration, err := positionMetrics.ObservePool(positionPool)
+	if err != nil {
+		pushGateway.CloseIdleConnections()
+		closeTripResources(ctx)
+		return nil, fmt.Errorf("observe position pool: %w", err)
+	}
+	closeResources := func(ctx context.Context) {
+		pushGateway.CloseIdleConnections()
+		if err := positionRegistration.Unregister(); err != nil {
+			serviceTelemetry.Logger.ErrorContext(ctx, "stop position metrics", "error", err)
+		}
+		closeTripResources(ctx)
 	}
 
 	createUsecase := createusecase.New(
@@ -83,12 +121,18 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 	)
 	getUsecase := getusecase.New(tripRepo)
 	finishUsecase := finishusecase.New(tripRepo, histroyRepo, txManager, tripMetrics, serviceTelemetry.Logger)
+	createPosition := createpositionusecase.New(tripRepo, txManager, positionPool, tripMetrics, time.Now)
+	listPositions := listpositionsusecase.New(tripRepo)
 
 	createHandler := createhandler.NewHandler(createUsecase, serviceTelemetry.Logger)
 	getHandler := gethandler.NewHandler(getUsecase, serviceTelemetry.Logger)
 	finishHandler := finishhandler.NewHandler(finishUsecase, serviceTelemetry.Logger)
+	createPositionHandler := createpositionhandler.NewHandler(createPosition, serviceTelemetry.Logger)
+	listPositionsHandler := listpositionshandler.NewHandler(listPositions, serviceTelemetry.Logger)
 	healthHandler := health.NewHandler(pool, cfg.DatabaseQueryTimeout, serviceTelemetry.Logger)
-	httpHandler := router.NewHandler(createHandler, getHandler, finishHandler, healthHandler)
+	httpHandler := router.NewHandler(
+		createHandler, getHandler, finishHandler, healthHandler, createPositionHandler, listPositionsHandler,
+	)
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -99,66 +143,13 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
 
+	cleanup := idempotencycleanup.New(idempotencyRepo, cfg.IdempotencyTTLCleanupInterval, serviceTelemetry.Logger)
 	return &Container{
-		server: server,
-		cleanupWorker: idempotencycleanup.New(
-			idempotencyRepo,
-			cfg.IdempotencyTTLCleanupInterval,
-			serviceTelemetry.Logger,
-		),
-		closeDatabase:   pool.Close,
-		shutdwonTimeout: cfg.ShutdownTimeout,
-		telemetry:       serviceTelemetry,
-		tripMetrics:     tripMetrics,
+		server:          server,
+		runCleanup:      cleanup.Run,
+		runPositions:    positionPool.Run,
+		closeResources:  closeResources,
+		logger:          serviceTelemetry.Logger,
+		shutdownTimeout: cfg.ShutdownTimeout,
 	}, nil
-}
-
-func (c *Container) Run(ctx context.Context) error {
-	appCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	defer c.closeDatabase()
-
-	var workers sync.WaitGroup
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
-		c.cleanupWorker.Run(appCtx)
-	}()
-
-	serverErr := make(chan error, 1)
-	go func() {
-		c.telemetry.Logger.Info("service started", "address", c.server.Addr)
-		serverErr <- c.server.ListenAndServe()
-	}()
-
-	var runErr error
-	select {
-	case err := <-serverErr:
-		cancel()
-		workers.Wait()
-		if !errors.Is(err, http.ErrServerClosed) {
-			runErr = fmt.Errorf("run HTTP server: %w", err)
-		}
-	case <-ctx.Done():
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), c.shutdwonTimeout)
-		defer shutdownCancel()
-
-		shutdownErr := c.server.Shutdown(shutdownCtx)
-		cancel()
-		workers.Wait()
-		if shutdownErr != nil {
-			runErr = fmt.Errorf("shutdown HTTP server: %w", shutdownErr)
-		}
-	}
-
-	c.telemetry.Logger.Info("service stopped")
-	telemetryCtx, telemetryCancel := context.WithTimeout(context.WithoutCancel(ctx), c.shutdwonTimeout)
-	defer telemetryCancel()
-
-	telemetryErr := errors.Join(c.tripMetrics.Close(), c.telemetry.Shutdown(telemetryCtx))
-	if telemetryErr != nil {
-		c.telemetry.Logger.Error("stop telemetry", "error", telemetryErr)
-	}
-
-	return runErr
 }
