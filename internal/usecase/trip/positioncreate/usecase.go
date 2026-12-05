@@ -3,7 +3,6 @@ package positioncreate
 import (
 	"context"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/larkovsasha/course-go/internal/domain/trip"
@@ -53,11 +52,8 @@ func (u *Usecase) Execute(ctx context.Context, position trip.Position) (trip.Pos
 }
 
 func validate(position trip.Position, now time.Time) error {
-	if math.IsNaN(position.Latitude) || position.Latitude < -90 || position.Latitude > 90 {
-		return trip.ValidationError{Field: "coordinates.latitude", Reason: "must be between -90 and 90"}
-	}
-	if math.IsNaN(position.Longitude) || position.Longitude < -180 || position.Longitude > 180 {
-		return trip.ValidationError{Field: "coordinates.longitude", Reason: "must be between -180 and 180"}
+	if err := trip.ValidateCoordinates("coordinates", position.Latitude, position.Longitude); err != nil {
+		return err
 	}
 	if position.RecordedAt.After(now.Add(time.Minute)) {
 		return trip.ValidationError{Field: "recorded_at", Reason: "must be at most one minute in the future"}

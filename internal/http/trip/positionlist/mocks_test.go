@@ -43,16 +43,16 @@ func (m *Mockusecase) EXPECT() *MockusecaseMockRecorder {
 }
 
 // Execute mocks base method.
-func (m *Mockusecase) Execute(ctx context.Context, id uuid.UUID) ([]trip.Position, error) {
+func (m *Mockusecase) Execute(ctx context.Context, id uuid.UUID, filter trip.PositionFilter) ([]trip.Position, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Execute", ctx, id)
+	ret := m.ctrl.Call(m, "Execute", ctx, id, filter)
 	ret0, _ := ret[0].([]trip.Position)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Execute indicates an expected call of Execute.
-func (mr *MockusecaseMockRecorder) Execute(ctx, id any) *gomock.Call {
+func (mr *MockusecaseMockRecorder) Execute(ctx, id, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Execute", reflect.TypeOf((*Mockusecase)(nil).Execute), ctx, id)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Execute", reflect.TypeOf((*Mockusecase)(nil).Execute), ctx, id, filter)
 }

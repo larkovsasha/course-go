@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/larkovsasha/course-go/internal/domain/trip"
 	api "github.com/larkovsasha/course-go/internal/generated"
 	"github.com/larkovsasha/course-go/internal/http/domainerror"
 	triphttp "github.com/larkovsasha/course-go/internal/http/trip"
@@ -22,7 +23,7 @@ func NewHandler(usecase usecase, logger *slog.Logger) *Handler {
 }
 
 func (h *Handler) Handle(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	positions, err := h.usecase.Execute(r.Context(), id)
+	positions, err := h.usecase.Execute(r.Context(), id, trip.PositionFilter{})
 	if err != nil {
 		domainerror.Write(r.Context(), w, err, r.URL.Path, h.logger)
 		return
