@@ -58,20 +58,7 @@ func New(
 
 func (u *Usecase) Execute(ctx context.Context, input Input) (trip.Trip, bool, error) {
 	now := time.Now()
-	newTrip := trip.Trip{
-		ID:             uuid.New(),
-		UserID:         input.UserID,
-		DriverID:       input.DriverID,
-		StartLatitude:  input.StartLatitude,
-		StartLongitude: input.StartLongitude,
-		EndLatitude:    input.EndLatitude,
-		EndLongitude:   input.EndLongitude,
-		Price:          input.Price,
-		Status:         trip.Active,
-		StartedAt:      now,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-	}
+	newTrip := buildTrip(input, now)
 
 	result := newTrip
 	replayed := false
@@ -95,31 +82,51 @@ func (u *Usecase) Execute(ctx context.Context, input Input) (trip.Trip, bool, er
 			}
 		}
 
-		if err := u.tripRepo.Create(txCtx, newTrip); err != nil {
-			return fmt.Errorf("create trip: %w", err)
-		}
-
-		change := trip.StatusChange{
-			TripID:    newTrip.ID,
-			ToStatus:  trip.Active,
-			ChangedAt: now,
-		}
-		if err := u.historyRepo.Add(txCtx, change); err != nil {
-			return fmt.Errorf("add initial trip status: %w", err)
-		}
-
-		return nil
+		return u.storeTrip(txCtx, newTrip)
 	})
 	if err != nil {
 		return trip.Trip{}, false, fmt.Errorf("create trip transaction: %w", err)
 	}
 
 	if !replayed {
-		u.logger.InfoContext(ctx, "trip created", "trip_id", result.ID.String())
-		u.metrics.TripCreated(ctx)
+		u.recordCreated(ctx, result)
 	}
 
 	return result, replayed, nil
+}
+
+func buildTrip(input Input, now time.Time) trip.Trip {
+	return trip.Trip{
+		ID:             uuid.New(),
+		UserID:         input.UserID,
+		DriverID:       input.DriverID,
+		StartLatitude:  input.StartLatitude,
+		StartLongitude: input.StartLongitude,
+		EndLatitude:    input.EndLatitude,
+		EndLongitude:   input.EndLongitude,
+		Price:          input.Price,
+		Status:         trip.Active,
+		StartedAt:      now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+}
+
+func (u *Usecase) storeTrip(ctx context.Context, value trip.Trip) error {
+	if err := u.tripRepo.Create(ctx, value); err != nil {
+		return fmt.Errorf("create trip: %w", err)
+	}
+	if err := u.historyRepo.Add(ctx, trip.StatusChange{
+		TripID: value.ID, ToStatus: trip.Active, ChangedAt: value.StartedAt,
+	}); err != nil {
+		return fmt.Errorf("add initial trip status: %w", err)
+	}
+	return nil
+}
+
+func (u *Usecase) recordCreated(ctx context.Context, value trip.Trip) {
+	u.logger.InfoContext(ctx, "trip created", "trip_id", value.ID.String())
+	u.metrics.TripCreated(ctx)
 }
 
 func (u *Usecase) reserveOrLoadExisting(
