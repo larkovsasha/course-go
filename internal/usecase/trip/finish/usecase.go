@@ -17,6 +17,7 @@ type Usecase struct {
 	txManager   txManager
 	metrics     tripMetrics
 	logger      *slog.Logger
+	publisher   completedPublisher
 }
 
 func New(
@@ -25,6 +26,7 @@ func New(
 	txManager txManager,
 	metrics tripMetrics,
 	logger *slog.Logger,
+	publisher completedPublisher,
 ) *Usecase {
 	return &Usecase{
 		tripRepo:    tripRepo,
@@ -32,6 +34,7 @@ func New(
 		txManager:   txManager,
 		metrics:     metrics,
 		logger:      logger,
+		publisher:   publisher,
 	}
 }
 
@@ -73,5 +76,10 @@ func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (trip.Trip, error) 
 
 	u.logger.InfoContext(ctx, "trip completed", "trip_id", result.ID.String())
 	u.metrics.TripCompleted(ctx)
+	if u.publisher != nil {
+		if err := u.publisher.PublishTripCompleted(ctx, result); err != nil {
+			u.logger.ErrorContext(ctx, "publish completed trip", "trip_id", result.ID.String(), "error", err)
+		}
+	}
 	return result, nil
 }

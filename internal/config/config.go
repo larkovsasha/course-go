@@ -10,6 +10,7 @@ import (
 
 type Config struct {
 	HTTPAddr                      string
+	GRPCAddr                      string
 	LogLevel                      string
 	ShutdownTimeout               time.Duration
 	DatabaseURL                   string
@@ -30,10 +31,15 @@ type Config struct {
 	OTELResourceAttributes        string
 	OTELTracesSampler             string
 	Positions                     PositionsConfig
+	Events                        EventsConfig
 }
 
 func GetConfig() (Config, error) {
 	httpAddr, err := readField("HTTP_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+	grpcAddr, err := addressOrDefault("GRPC_ADDR", ":9091", true)
 	if err != nil {
 		return Config{}, err
 	}
@@ -144,9 +150,14 @@ func GetConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	events, err := getEventsConfig()
+	if err != nil {
+		return Config{}, err
+	}
 
 	return Config{
 		HTTPAddr:                      httpAddr,
+		GRPCAddr:                      grpcAddr,
 		DatabaseURL:                   databaseURL,
 		LogLevel:                      logLevel,
 		ShutdownTimeout:               shutdownTimeout,
@@ -167,6 +178,7 @@ func GetConfig() (Config, error) {
 		OTELResourceAttributes:        otelResourceAttributes,
 		OTELTracesSampler:             otelTracesSampler,
 		Positions:                     positions,
+		Events:                        events,
 	}, nil
 }
 

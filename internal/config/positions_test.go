@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+const testPushHost = "push.example.test"
+
 func TestPositionsConfigDefaults(t *testing.T) {
 	for _, name := range []string{
 		"POSITION_CHECK_INTERVAL", "POSITION_STALE_AFTER", "POSITION_WORKERS", "POSITION_QUEUE_SIZE", "PUSH_REQUEST_TIMEOUT",
@@ -17,14 +19,16 @@ func TestPositionsConfigDefaults(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv(pushHTTPURLVar, "http://push.example.test")
+	t.Setenv(pushHTTPURLVar, "http://"+testPushHost)
+	t.Setenv(pushGRPCAddrVar, testPushHost+":9090")
 	config, err := getPositionsConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if config.CheckInterval != 30*time.Second || config.StaleAfter != time.Minute || config.Workers != 4 ||
 		config.QueueSize != 100 || config.ScanBatchSize != 100 ||
-		config.PushRequestTimeout != time.Second || config.PushHTTPURL.Host != "push.example.test" {
+		config.PushRequestTimeout != time.Second || config.PushHTTPURL != nil ||
+		config.PushGRPCAddr != testPushHost+":9090" {
 		t.Errorf("positions defaults = %+v", config)
 	}
 }
@@ -50,17 +54,36 @@ func TestInvalidPositionsConfig(t *testing.T) {
 		{"POSITION_SCAN_BATCH_SIZE", "0"},
 		{"PUSH_REQUEST_TIMEOUT", "bad-duration"},
 		{pushHTTPURLVar, ""},
-		{pushHTTPURLVar, "push.example.test"},
-		{pushHTTPURLVar, "ftp://push.example.test"},
+		{pushHTTPURLVar, testPushHost},
+		{pushHTTPURLVar, "ftp://" + testPushHost},
+		{pushGRPCAddrVar, ""},
+		{pushGRPCAddrVar, testPushHost},
+		{pushGRPCAddrVar, testPushHost + ":65536"},
 	} {
 		t.Run(test.name+"="+test.value, func(t *testing.T) {
 			setPositionsEnv(t)
+			if test.name == pushHTTPURLVar {
+				if err := os.Unsetenv(pushGRPCAddrVar); err != nil {
+					t.Fatal(err)
+				}
+			}
 			t.Setenv(test.name, test.value)
 			_, err := getPositionsConfig()
 			if err == nil || !strings.Contains(err.Error(), test.name) {
 				t.Fatalf("getPositionsConfig() error = %v, want %s", err, test.name)
 			}
 		})
+	}
+}
+
+func TestPositionsHTTPFallback(t *testing.T) {
+	setPositionsEnv(t)
+	if err := os.Unsetenv(pushGRPCAddrVar); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := getPositionsConfig()
+	if err != nil || cfg.PushHTTPURL == nil || cfg.PushHTTPURL.Host != testPushHost {
+		t.Fatalf("positions HTTP fallback = %+v, %v", cfg, err)
 	}
 }
 
@@ -72,5 +95,6 @@ func setPositionsEnv(t *testing.T) {
 	t.Setenv("POSITION_QUEUE_SIZE", "12")
 	t.Setenv("POSITION_SCAN_BATCH_SIZE", "25")
 	t.Setenv("PUSH_REQUEST_TIMEOUT", "150ms")
-	t.Setenv(pushHTTPURLVar, "https://push.example.test")
+	t.Setenv(pushHTTPURLVar, "https://"+testPushHost)
+	t.Setenv(pushGRPCAddrVar, testPushHost+":9090")
 }

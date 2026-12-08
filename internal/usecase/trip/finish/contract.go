@@ -28,4 +28,8 @@ type (
 	tripMetrics interface {
 		TripCompleted(ctx context.Context)
 	}
+
+	completedPublisher interface {
+		PublishTripCompleted(ctx context.Context, value trip.Trip) error
+	}
 )

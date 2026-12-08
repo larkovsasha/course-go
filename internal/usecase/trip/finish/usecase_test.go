@@ -38,7 +38,7 @@ func newFinishDependencies(t *testing.T) finishDependencies {
 		historyRepo: historyRepo,
 		txManager:   txManager,
 		metrics:     metrics,
-		usecase:     finish.New(tripRepo, historyRepo, txManager, metrics, logger),
+		usecase:     finish.New(tripRepo, historyRepo, txManager, metrics, logger, nil),
 	}
 }
 
@@ -88,6 +88,34 @@ func TestUsecaseExecuteSuccess(t *testing.T) {
 	}
 	if result.LastPositionAt == nil || !result.LastPositionAt.Equal(lastPositionAt) {
 		t.Errorf("Execute() last position time = %v, want %v", result.LastPositionAt, lastPositionAt)
+	}
+}
+
+func TestPublishErrorPreservesCommittedTrip(t *testing.T) {
+	d := newFinishDependencies(t)
+	ctx := t.Context()
+	pub := NewMockcompletedPublisher(gomock.NewController(t))
+	id := uuid.New()
+	active := trip.Trip{ID: id, Status: trip.Active}
+	committed := false
+	d.txManager.EXPECT().Do(ctx, gomock.Any()).DoAndReturn(func(ctx context.Context, callback func(context.Context) error) error {
+		err := callback(ctx)
+		committed = err == nil
+		return err
+	})
+	d.tripRepo.EXPECT().GetByID(ctx, id).Return(active, nil)
+	d.tripRepo.EXPECT().Finish(ctx, gomock.Any()).Return(nil, nil)
+	d.historyRepo.EXPECT().Add(ctx, gomock.Any()).Return(nil)
+	d.metrics.EXPECT().TripCompleted(ctx)
+	pub.EXPECT().PublishTripCompleted(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, value trip.Trip) error {
+		if !committed || value.ID != id || value.Status != trip.Completed {
+			t.Errorf("published value %+v, committed = %t", value, committed)
+		}
+		return errors.New("broker unavailable")
+	})
+	u := finish.New(d.tripRepo, d.historyRepo, d.txManager, d.metrics, slog.New(slog.DiscardHandler), pub)
+	if value, err := u.Execute(ctx, id); err != nil || value.Status != trip.Completed {
+		t.Fatalf("Execute() = %+v, %v", value, err)
 	}
 }
 
