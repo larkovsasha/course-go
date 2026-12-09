@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/mock/gomock"
@@ -55,15 +56,16 @@ func TestUsecaseExecuteSuccess(t *testing.T) {
 	dependencies.metrics.EXPECT().TripCompleted(gomock.Any())
 	id := uuid.New()
 	activeTrip := trip.Trip{ID: id, Status: trip.Active}
+	lastPositionAt := time.Now()
 
 	dependencies.tripRepo.EXPECT().GetByID(gomock.Any(), id).Return(activeTrip, nil)
 	dependencies.tripRepo.EXPECT().
 		Finish(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, value trip.Trip) error {
+		DoAndReturn(func(_ context.Context, value trip.Trip) (*time.Time, error) {
 			if value.Status != trip.Completed {
 				t.Errorf("Finish() status = %s, want %s", value.Status, trip.Completed)
 			}
-			return nil
+			return &lastPositionAt, nil
 		})
 	dependencies.historyRepo.EXPECT().
 		Add(gomock.Any(), gomock.Any()).
@@ -83,6 +85,9 @@ func TestUsecaseExecuteSuccess(t *testing.T) {
 	}
 	if result.FinishedAt == nil {
 		t.Errorf("Execute() returned nil finished time")
+	}
+	if result.LastPositionAt == nil || !result.LastPositionAt.Equal(lastPositionAt) {
+		t.Errorf("Execute() last position time = %v, want %v", result.LastPositionAt, lastPositionAt)
 	}
 }
 
@@ -120,7 +125,7 @@ func TestUsecaseExecuteHistoryError(t *testing.T) {
 	historyErr := errors.New("history is unavailable")
 
 	dependencies.tripRepo.EXPECT().GetByID(gomock.Any(), id).Return(trip.Trip{ID: id, Status: trip.Active}, nil)
-	dependencies.tripRepo.EXPECT().Finish(gomock.Any(), gomock.Any()).Return(nil)
+	dependencies.tripRepo.EXPECT().Finish(gomock.Any(), gomock.Any()).Return(nil, nil)
 	dependencies.historyRepo.EXPECT().Add(gomock.Any(), gomock.Any()).Return(historyErr)
 
 	_, err := dependencies.usecase.Execute(context.Background(), id)

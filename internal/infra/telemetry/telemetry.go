@@ -26,6 +26,7 @@ type Telemetry struct {
 	Logger         *slog.Logger
 	TracerProvider *sdktrace.TracerProvider
 	MeterProvider  *sdkmetric.MeterProvider
+	traceProcessor sdktrace.SpanProcessor
 }
 
 func New(ctx context.Context, cfg *config.Config) (*Telemetry, error) {
@@ -70,8 +71,9 @@ func New(ctx context.Context, cfg *config.Config) (*Telemetry, error) {
 		return nil, err
 	}
 
+	traceProcessor := sdktrace.NewBatchSpanProcessor(traceExporter, sdktrace.WithExportTimeout(cfg.ShutdownTimeout))
 	tracerProvider := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(traceExporter),
+		sdktrace.WithSpanProcessor(traceProcessor),
 		sdktrace.WithResource(serviceResource),
 		sdktrace.WithSampler(sampler),
 	)
@@ -92,12 +94,15 @@ func New(ctx context.Context, cfg *config.Config) (*Telemetry, error) {
 		Logger:         logger,
 		TracerProvider: tracerProvider,
 		MeterProvider:  meterProvider,
+		traceProcessor: traceProcessor,
 	}, nil
 }
 
 func (t *Telemetry) Shutdown(ctx context.Context) error {
 	return errors.Join(
 		t.MeterProvider.Shutdown(ctx),
+		// Stop the batch worker even if the deadline expired before provider shutdown.
+		t.traceProcessor.Shutdown(ctx),
 		t.TracerProvider.Shutdown(ctx),
 	)
 }

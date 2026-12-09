@@ -4,6 +4,7 @@ package finish
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,7 +14,7 @@ import (
 type (
 	tripRepository interface {
 		GetByID(ctx context.Context, id uuid.UUID) (trip.Trip, error)
-		Finish(ctx context.Context, value trip.Trip) error
+		Finish(ctx context.Context, value trip.Trip) (*time.Time, error)
 	}
 
 	historyRepository interface {

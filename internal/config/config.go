@@ -29,6 +29,7 @@ type Config struct {
 	OTLPProtocol                  string
 	OTELResourceAttributes        string
 	OTELTracesSampler             string
+	Positions                     PositionsConfig
 }
 
 func GetConfig() (Config, error) {
@@ -139,6 +140,11 @@ func GetConfig() (Config, error) {
 		return Config{}, err
 	}
 
+	positions, err := getPositionsConfig()
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		HTTPAddr:                      httpAddr,
 		DatabaseURL:                   databaseURL,
@@ -160,6 +166,7 @@ func GetConfig() (Config, error) {
 		OTLPProtocol:                  otlpProtocol,
 		OTELResourceAttributes:        otelResourceAttributes,
 		OTELTracesSampler:             otelTracesSampler,
+		Positions:                     positions,
 	}, nil
 }
 
@@ -176,6 +183,10 @@ func duration(name string) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
+	return parseDuration(name, value)
+}
+
+func parseDuration(name, value string) (time.Duration, error) {
 	parsed, err := time.ParseDuration(value)
 	if err != nil {
 		return 0, fmt.Errorf("parse variable %s: %w", name, err)
@@ -192,7 +203,10 @@ func amount(name string, lowerbound int32) (int32, error) {
 	if err != nil {
 		return 0, err
 	}
+	return parseAmount(name, value, lowerbound)
+}
 
+func parseAmount(name, value string, lowerbound int32) (int32, error) {
 	parsed, err := strconv.ParseInt(value, 10, 32)
 	if err != nil {
 		return 0, fmt.Errorf("parse variable %s: %w", name, err)

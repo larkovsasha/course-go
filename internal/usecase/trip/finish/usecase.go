@@ -48,9 +48,11 @@ func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (trip.Trip, error) 
 			return err
 		}
 
-		if err := u.tripRepo.Finish(txCtx, value); err != nil {
+		lastPositionAt, err := u.tripRepo.Finish(txCtx, value)
+		if err != nil {
 			return fmt.Errorf("finish trip: %w", err)
 		}
+		value.LastPositionAt = lastPositionAt
 
 		change := trip.StatusChange{
 			TripID:     value.ID,

@@ -14,6 +14,7 @@ type activeTrips interface {
 type TripMetrics struct {
 	created      metric.Int64Counter
 	completed    metric.Int64Counter
+	saved        metric.Int64Counter
 	registration metric.Registration
 }
 
@@ -26,6 +27,10 @@ func NewTripMetrics(meterProvider metric.MeterProvider, trips activeTrips) (*Tri
 	completed, err := meter.Int64Counter("tripgo.trips.completed")
 	if err != nil {
 		return nil, fmt.Errorf("create trips completed metric: %w", err)
+	}
+	saved, err := meter.Int64Counter("tripgo.positions.saved")
+	if err != nil {
+		return nil, fmt.Errorf("create positions saved metric: %w", err)
 	}
 	active, err := meter.Int64ObservableGauge("tripgo.trips.active")
 	if err != nil {
@@ -47,6 +52,7 @@ func NewTripMetrics(meterProvider metric.MeterProvider, trips activeTrips) (*Tri
 	return &TripMetrics{
 		created:      created,
 		completed:    completed,
+		saved:        saved,
 		registration: registration,
 	}, nil
 }
@@ -57,6 +63,10 @@ func (m *TripMetrics) TripCreated(ctx context.Context) {
 
 func (m *TripMetrics) TripCompleted(ctx context.Context) {
 	m.completed.Add(ctx, 1)
+}
+
+func (m *TripMetrics) PositionSaved(ctx context.Context) {
+	m.saved.Add(ctx, 1)
 }
 
 func (m *TripMetrics) Close() error {
