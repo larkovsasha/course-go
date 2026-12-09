@@ -16,10 +16,13 @@ import (
 func TestSavePositionAfterCommit(t *testing.T) {
 	for _, test := range []struct {
 		name      string
+		latitude  float64
+		longitude float64
 		insertErr error
 		commitErr error
 	}{
-		{name: "success"},
+		{name: "success", latitude: -90, longitude: 180},
+		{name: "north and west bounds", latitude: 90, longitude: -180},
 		{name: "insert fails", insertErr: errors.New("insert failed")},
 		{name: "commit fails", commitErr: errors.New("commit failed")},
 	} {
@@ -33,7 +36,9 @@ func TestSavePositionAfterCommit(t *testing.T) {
 			txCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			now := time.Date(2026, time.November, 26, 0, 0, 0, 0, time.UTC)
-			position := trip.Position{TripID: uuid.New(), RecordedAt: now.Add(time.Minute), Latitude: -90, Longitude: 180}
+			position := trip.Position{
+				TripID: uuid.New(), RecordedAt: now.Add(time.Minute), Latitude: test.latitude, Longitude: test.longitude,
+			}
 			saved := position
 			saved.ID = 42
 			gomock.InOrder(
