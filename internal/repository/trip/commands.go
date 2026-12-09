@@ -27,7 +27,6 @@ func (r *CommandInbox) LockAndCheck(ctx context.Context, commandID uuid.UUID) (b
 	if _, err := executor.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", commandID.String()); err != nil {
 		return false, fmt.Errorf("lock trip command: %w", err)
 	}
-	// Read after taking the lock so this statement sees the previous transaction's commit.
 	var seen bool
 	if err := executor.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM processed_commands WHERE command_id = $1)", commandID).Scan(&seen); err != nil {
 		return false, fmt.Errorf("check trip command inbox: %w", err)

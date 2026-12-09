@@ -20,7 +20,6 @@ func (s *Service) WatchTripPositions(req *tripv1.WatchTripPositionsRequest, stre
 	if err != nil {
 		return s.rpcError(ctx, err)
 	}
-	// Subscribe before reading the trip so a concurrent finish cannot leave the stream open.
 	subscription := s.watch.Subscribe(id)
 	defer s.watch.Unsubscribe(subscription)
 	value, err := s.get.Execute(ctx, id)
@@ -42,7 +41,6 @@ func (s *Service) WatchTripPositions(req *tripv1.WatchTripPositionsRequest, stre
 		return status.FromContextError(ctx.Err()).Err()
 	case <-subscription.Done():
 		if err := watchError(subscription.Err()); err != nil {
-			// Returning a status closes the transport stream and unblocks a pending Send.
 			return err
 		}
 		return drainPositions(ctx, sent)

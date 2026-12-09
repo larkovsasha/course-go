@@ -74,10 +74,8 @@ message AddPositionRequest {
 
 message ListPositionsRequest {
   string trip_id = 1;
-  // Both bounds are inclusive. An absent bound leaves that end of the range open.
   google.protobuf.Timestamp from = 2;
   google.protobuf.Timestamp to = 3;
-  // Zero returns all matching positions.
   int32 limit = 4;
 }
 

@@ -35,7 +35,6 @@ func New(size int) *Hub {
 func (s *Subscription) Points() <-chan trip.Position { return s.points }
 func (s *Subscription) Done() <-chan struct{}        { return s.done }
 
-// Err is available after Done closes.
 func (s *Subscription) Err() error { return s.err }
 
 func (h *Hub) Subscribe(tripID uuid.UUID) *Subscription {

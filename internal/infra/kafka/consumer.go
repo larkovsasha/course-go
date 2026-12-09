@@ -179,7 +179,6 @@ func (c *Consumer) commitBatch(ctx context.Context, partitions map[int32]*partit
 			c.logger.WarnContext(ctx, "commit trip command offsets", "error", commitErr)
 		}
 	}
-	// Kafka fetch positions run ahead of commits. Seek back if a record or its commit failed.
 	rewind := make(map[int32]kgo.EpochOffset)
 	for key, partition := range partitions {
 		record := partition.rewind
