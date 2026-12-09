@@ -7,7 +7,10 @@ import (
 	"time"
 )
 
-const pushHTTPURLVar = "PUSH_HTTP_URL"
+const (
+	pushHTTPURLVar  = "PUSH_HTTP_URL"
+	pushGRPCAddrVar = "PUSH_GRPC_ADDR"
+)
 
 type PositionsConfig struct {
 	CheckInterval      time.Duration
@@ -15,7 +18,8 @@ type PositionsConfig struct {
 	Workers            int
 	QueueSize          int
 	ScanBatchSize      int
-	PushHTTPURL        url.URL
+	PushHTTPURL        *url.URL
+	PushGRPCAddr       string
 	PushRequestTimeout time.Duration
 }
 
@@ -44,13 +48,21 @@ func getPositionsConfig() (PositionsConfig, error) {
 	if err != nil {
 		return PositionsConfig{}, err
 	}
-	address, err := readField(pushHTTPURLVar)
-	if err != nil {
-		return PositionsConfig{}, err
-	}
-	pushURL, err := url.Parse(address)
-	if err != nil || pushURL.Hostname() == "" || (pushURL.Scheme != "http" && pushURL.Scheme != "https") {
-		return PositionsConfig{}, errors.New("PUSH_HTTP_URL must be an absolute HTTP or HTTPS URL with a host")
+	var pushURL *url.URL
+	grpcAddr, useGRPC := os.LookupEnv(pushGRPCAddrVar)
+	if useGRPC {
+		if err := validateAddress(pushGRPCAddrVar, grpcAddr, false); err != nil {
+			return PositionsConfig{}, err
+		}
+	} else {
+		address, err := readField(pushHTTPURLVar)
+		if err != nil {
+			return PositionsConfig{}, err
+		}
+		pushURL, err = url.Parse(address)
+		if err != nil || pushURL.Hostname() == "" || (pushURL.Scheme != "http" && pushURL.Scheme != "https") {
+			return PositionsConfig{}, errors.New("PUSH_HTTP_URL must be an absolute HTTP or HTTPS URL with a host")
+		}
 	}
 
 	return PositionsConfig{
@@ -59,7 +71,8 @@ func getPositionsConfig() (PositionsConfig, error) {
 		Workers:            workers,
 		QueueSize:          queueSize,
 		ScanBatchSize:      scanBatchSize,
-		PushHTTPURL:        *pushURL,
+		PushHTTPURL:        pushURL,
+		PushGRPCAddr:       grpcAddr,
 		PushRequestTimeout: pushTimeout,
 	}, nil
 }

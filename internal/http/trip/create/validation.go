@@ -65,8 +65,8 @@ func validate(value request) error {
 	if value.Price == nil {
 		return trip.ValidationError{Field: "price", Reason: requiredReason}
 	}
-	if *value.Price < 0 {
-		return trip.ValidationError{Field: "price", Reason: "must be greater than or equal to 0"}
+	if err := trip.ValidatePrice(*value.Price); err != nil {
+		return err
 	}
 	if err := validateCoordinates("start_point", value.StartPoint); err != nil {
 		return err
@@ -82,15 +82,8 @@ func validateCoordinates(name string, value *coordinates) error {
 	if value.Latitude == nil {
 		return trip.ValidationError{Field: name + ".latitude", Reason: requiredReason}
 	}
-	if *value.Latitude < -90 || *value.Latitude > 90 {
-		return trip.ValidationError{Field: name + ".latitude", Reason: "must be between -90 and 90"}
-	}
 	if value.Longitude == nil {
 		return trip.ValidationError{Field: name + ".longitude", Reason: requiredReason}
 	}
-	if *value.Longitude < -180 || *value.Longitude > 180 {
-		return trip.ValidationError{Field: name + ".longitude", Reason: "must be between -180 and 180"}
-	}
-
-	return nil
+	return trip.ValidateCoordinates(name, *value.Latitude, *value.Longitude)
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -49,17 +50,28 @@ func (r *Repository) InsertPosition(ctx context.Context, position domaintrip.Pos
 	return position, nil
 }
 
-func (r *Repository) ListPositions(ctx context.Context, id uuid.UUID) ([]domaintrip.Position, error) {
-	const query = `
-		SELECT id, trip_id, latitude, longitude, recorded_at
-		FROM trip_positions
-		WHERE trip_id = $1
-		ORDER BY recorded_at ASC, id ASC`
+func (r *Repository) ListPositions(ctx context.Context, id uuid.UUID, filter domaintrip.PositionFilter) ([]domaintrip.Position, error) {
+	query := sq.Select("id", "trip_id", "latitude", "longitude", "recorded_at").
+		From("trip_positions").Where(sq.Eq{"trip_id": id}).
+		OrderBy("recorded_at ASC", "id ASC").PlaceholderFormat(sq.Dollar)
+	if filter.From != nil {
+		query = query.Where(sq.GtOrEq{"recorded_at": *filter.From})
+	}
+	if filter.To != nil {
+		query = query.Where(sq.LtOrEq{"recorded_at": *filter.To})
+	}
+	if filter.Limit > 0 {
+		query = query.Limit(filter.Limit)
+	}
+	sql, args, err := query.ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build trip positions query: %w", err)
+	}
 	executor := postgres.GetExecutor(ctx, r.pool)
 	queryCtx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
-	rows, err := executor.Query(queryCtx, query, id)
+	rows, err := executor.Query(queryCtx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query trip positions: %w", err)
 	}

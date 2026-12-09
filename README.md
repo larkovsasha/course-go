@@ -1,11 +1,12 @@
 # TripGo
 
-TripGo управляет поездками и хранит их маршруты. В лабораторной работе 3 сервис научился принимать координаты и запрашивать их через Push Service, если водитель долго не присылает обновления.
+TripGo управляет поездками и хранит их маршруты. Сервис принимает запросы по HTTP и gRPC, запрашивает координаты через Push Service и обменивается событиями и командами через Kafka.
 
 ## Требования
 
 - Go 1.27.1
 - `tripgoctl`
+- `protoc` для `make generate`
 - `golangci-lint` v2
 - Docker для контейнерного запуска
 
@@ -19,7 +20,7 @@ make migrate
 make run
 ```
 
-`cluster start` выполняется один раз. Окружение ЛР3 включает PostgreSQL, телеметрию и заглушку Push Service. `environment start` записывает в `.env` адреса этих компонентов. Добавьте недостающие поля из примера, сохранив сгенерированные адреса. [.env.example](.env.example)
+`cluster start` выполняется один раз. Окружение ЛР4 включает PostgreSQL, телеметрию, Push Service, Redpanda и Redpanda Console. `environment start` создаёт топики и записывает адреса компонентов в `.env`. Добавьте недостающие поля из примера, сохранив сгенерированные адреса. [.env.example](.env.example)
 
 Makefile загружает `.env` для всех целей. Примените миграции до запуска сервиса. При старте сервис проверяет доступность PostgreSQL.
 
@@ -30,6 +31,7 @@ Makefile загружает `.env` для всех целей. Применит�
 | Переменная | Назначение |
 |---|---|
 | `HTTP_ADDR` | Адрес HTTP-сервера |
+| `GRPC_ADDR` | Адрес gRPC-сервера, по умолчанию `:9091` |
 | `LOG_LEVEL` | Уровень JSON-логов: `debug`, `info`, `warn`, `error` |
 | `SHUTDOWN_TIMEOUT` | Таймаут остановки компонентов |
 | `DATABASE_URL` | Подключение к PostgreSQL из `.env` |
@@ -49,6 +51,58 @@ Makefile загружает `.env` для всех целей. Применит�
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | Протокол экспорта: `http/protobuf` |
 | `OTEL_RESOURCE_ATTRIBUTES` | Атрибуты ресурса, включая namespace и окружение |
 | `OTEL_TRACES_SAMPLER` | `parentbased_always_on`, `always_on` или `always_off` |
+| `PUSH_GRPC_ADDR` | Адрес Push Service для gRPC из `.env`. При отсутствии используется `PUSH_HTTP_URL` |
+| `BROKER_BROKERS` | Адреса брокеров Kafka через запятую |
+| `TRIP_EVENTS_TOPIC` | Топик событий, по умолчанию `trip.events.v1` |
+| `TRIP_COMMANDS_TOPIC` | Топик команд, по умолчанию `trip.commands.v1` |
+| `TRIP_COMMANDS_DLQ_TOPIC` | Топик необработанных команд, по умолчанию `trip.commands.v1.dlq` |
+| `CONSUMER_GROUP` | Группа потребителя команд, по умолчанию `trip-service` |
+
+## gRPC API
+
+Сервис `tripgo.trip.v1.TripService` использует те же сценарии, что HTTP. Доступны health check и reflection.
+
+| RPC | Результат |
+|---|---|
+| `CreateTrip` | Созданная поездка |
+| `GetTrip` | Поездка по ID |
+| `FinishTrip` | Завершённая поездка |
+| `AddPosition` | Сохранённая координата |
+| `ListPositions` | Маршрут по возрастанию `recorded_at, id`. Границы `from` и `to` включены, нулевой `limit` возвращает все подходящие точки |
+| `WatchTripPositions` | Поток новых сохранённых координат. Буфер у каждого подписчика ограничен 16 координатами, переполнение завершает его поток с `RESOURCE_EXHAUSTED` |
+
+| Ошибка | Код gRPC |
+|---|---|
+| Ошибка валидации | `INVALID_ARGUMENT` |
+| Поездка не найдена | `NOT_FOUND` |
+| Поездка уже завершена | `FAILED_PRECONDITION` |
+| Водитель занят | `ALREADY_EXISTS` |
+| Внутренняя ошибка | `INTERNAL` |
+
+```bash
+grpcurl -plaintext localhost:9091 list
+grpcurl -plaintext -d "{\"trip_id\":\"$TRIP_ID\"}" localhost:9091 tripgo.trip.v1.TripService/GetTrip
+```
+
+Для опроса координат воркеры используют одно gRPC-соединение с Push Service. `PUSH_REQUEST_TIMEOUT` ограничивает каждый вызов. Коды `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED` видны в логах воркера и метрике `rpc.client.duration`.
+
+## Kafka
+
+| Топик | Ключ | Содержимое |
+|---|---|---|
+| `trip.events.v1` | `trip_id` | JSON-событие `trip.completed` с заголовками `event_type`, `event_id`, `content-type` и контекстом трассировки |
+| `trip.commands.v1` | `driver_id` | JSON-команда создания поездки с UUID `command_id` |
+| `trip.commands.v1.dlq` | Исходный ключ | Исходные байты команды, исходные заголовки и поля `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset`, `dlq.occurred_at` |
+
+Consumer группы `trip-service` обрабатывает команды по порядку внутри партиции и параллельно между партициями. Поездка, начальный статус и запись `processed_commands` сохраняются одной транзакцией. Повторный `command_id` даёт `duplicate` и подтверждается без создания второй поездки. Невалидная команда, ошибка БД или новый `command_id` для занятого водителя идут в DLQ.
+
+Оффсет продвигается после коммита БД, определения дубля или подтверждения записи в DLQ. Если DLQ временно недоступна, потребитель возвращается к неподтверждённому оффсету. Повторная доставка после сбоя между записью и коммитом оффсета возможна и для DLQ.
+
+`trip.completed` публикуется после коммита PostgreSQL. При сбое в этом окне поездка остаётся завершённой, клиент получает успешный ответ, а событие может потеряться. Ошибка записывается в лог и учитывается в `tripgo.events.published`. При недоступном брокере HTTP и gRPC остаются доступны. После возврата брокера потребитель продолжает работу.
+
+Для проверки опубликуйте в Redpanda Console валидную команду из [контракта](contracts/events/README.md), повторите её с тем же `command_id` и отправьте битый JSON в ту же партицию. Проверьте записи в DLQ, результат следующей валидной команды и лаг группы через `rpk group describe trip-service`. `make test-integration` использует PostgreSQL и Redpanda из `.env`.
+
+ЛР4 добавляет `rpc.server.duration`, `rpc.client.duration`, `messaging.publish.duration`, `tripgo.events.published`, `tripgo.commands.consumed` и `tripgo.consumer.lag`. Трейсы gRPC и Kafka связываются через W3C TraceContext в метаданных или заголовках сообщения.
 
 ## HTTP API
 

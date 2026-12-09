@@ -30,7 +30,7 @@ func TestListPositionsResponse(t *testing.T) {
 			usecase := NewMockusecase(gomock.NewController(t))
 			handler := positionlist.NewHandler(usecase, slog.New(slog.DiscardHandler))
 			id := uuid.New()
-			usecase.EXPECT().Execute(gomock.Any(), id).Return(nil, test.err)
+			usecase.EXPECT().Execute(gomock.Any(), id, trip.PositionFilter{}).Return(nil, test.err)
 			w := httptest.NewRecorder()
 			handler.Handle(w, httptest.NewRequest(http.MethodGet, "/positions", nil), id)
 			if w.Code != test.status {

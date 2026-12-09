@@ -127,7 +127,7 @@ func TestRollbackPositionAndFreshness(t *testing.T) {
 	if err != nil || stored.LastPositionAt != nil {
 		t.Fatalf("GetByID() last_position_at = %v, error = %v", stored.LastPositionAt, err)
 	}
-	points, err := repository.ListPositions(t.Context(), value.ID)
+	points, err := repository.ListPositions(t.Context(), value.ID, domaintrip.PositionFilter{})
 	if err != nil || len(points) != 0 {
 		t.Fatalf("ListPositions() = (%+v, %v), want empty", points, err)
 	}
@@ -281,7 +281,7 @@ func TestFinishAndPositionSerialize(t *testing.T) {
 	if finishErr != nil {
 		t.Fatal(finishErr)
 	}
-	points, err := repository.ListPositions(t.Context(), value.ID)
+	points, err := repository.ListPositions(t.Context(), value.ID, domaintrip.PositionFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}

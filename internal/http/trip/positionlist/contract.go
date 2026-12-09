@@ -11,5 +11,5 @@ import (
 )
 
 type usecase interface {
-	Execute(ctx context.Context, id uuid.UUID) ([]trip.Position, error)
+	Execute(ctx context.Context, id uuid.UUID, filter trip.PositionFilter) ([]trip.Position, error)
 }
