@@ -23,6 +23,7 @@ type metrics interface {
 	StaleCheck(ctx context.Context, result string)
 	ScanRowsRead(ctx context.Context, count int64)
 	RequestFinished(ctx context.Context, result string, duration time.Duration)
+	RequestDropped(ctx context.Context)
 	RequestCancelled(ctx context.Context)
 }
 

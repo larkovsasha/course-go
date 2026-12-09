@@ -46,6 +46,7 @@ func TestFullQueueDoesNotBlockScanner(t *testing.T) {
 	gateway.EXPECT().RequestPosition(gomock.Any(), overflow.TripID, overflow.DriverID).Return(nil)
 	metrics.EXPECT().StaleCheck(gomock.Any(), gomock.Any()).Times(6).
 		Do(func(_ context.Context, result string) { checks <- result })
+	metrics.EXPECT().RequestDropped(gomock.Any())
 	metrics.EXPECT().ScanRowsRead(gomock.Any(), int64(1)).Times(2)
 	metrics.EXPECT().ScanRowsRead(gomock.Any(), int64(4))
 	metrics.EXPECT().RequestFinished(gomock.Any(), "success", gomock.Any()).Times(3).
@@ -206,6 +207,50 @@ func TestPushFailuresDoNotStopWorker(t *testing.T) {
 	}
 	stop()
 	await(t, done)
+}
+
+func TestPushPanicDoesNotStopWorker(t *testing.T) {
+	control := gomock.NewController(t)
+	repo, gateway, metrics := NewMockstaleTrips(control), NewMockPushGateway(control), NewMockmetrics(control)
+	trips := staleCandidates(2)
+	first, second := trips[0], trips[1]
+	var logs bytes.Buffer
+	pool := New(testSettings(1, 2), repo, gateway, metrics, noop.NewTracerProvider().Tracer("test"),
+		slog.New(slog.NewJSONHandler(&logs, nil)))
+	results := make(chan string, 3)
+	gomock.InOrder(
+		repo.EXPECT().FindStaleTrips(gomock.Any(), time.Minute, 100, nil).Return(trip.StaleTripPage{Trips: trips}, nil),
+		repo.EXPECT().FindStaleTrips(gomock.Any(), time.Minute, 100, nil).Return(trip.StaleTripPage{Trips: trips[:1]}, nil),
+	)
+	gomock.InOrder(
+		gateway.EXPECT().RequestPosition(gomock.Any(), first.TripID, first.DriverID).
+			DoAndReturn(func(context.Context, uuid.UUID, uuid.UUID) error { panic("push gateway panic") }),
+		gateway.EXPECT().RequestPosition(gomock.Any(), second.TripID, second.DriverID).Return(nil),
+		gateway.EXPECT().RequestPosition(gomock.Any(), first.TripID, first.DriverID).Return(nil),
+	)
+	metrics.EXPECT().StaleCheck(gomock.Any(), queued).Times(3)
+	metrics.EXPECT().ScanRowsRead(gomock.Any(), int64(2))
+	metrics.EXPECT().ScanRowsRead(gomock.Any(), int64(1))
+	metrics.EXPECT().RequestFinished(gomock.Any(), gomock.Any(), gomock.Any()).Times(3).
+		Do(func(_ context.Context, result string, _ time.Duration) { results <- result })
+
+	timer, stop, done := startPool(t, pool)
+	timer.tick()
+	assertCheck(t, results, "error")
+	assertCheck(t, results, "success")
+	timer.tick()
+	assertCheck(t, results, "success")
+	stop()
+	await(t, done)
+	if size, active := pool.Snapshot(); size != 0 || active != 0 {
+		t.Errorf("snapshot = (%d, %d), want (0, 0)", size, active)
+	}
+	if text := logs.String(); !strings.Contains(text, `"level":"ERROR","msg":"position request panicked"`) ||
+		!strings.Contains(text, `"trip_id":"`+first.TripID.String()+`"`) ||
+		!strings.Contains(text, `"panic":"push gateway panic"`) ||
+		!strings.Contains(text, `"stack":"goroutine `) || !strings.Contains(text, ".RequestPosition(") {
+		t.Errorf("expected panic log with trip ID and stack, got %s", text)
+	}
 }
 
 func TestScannerDoesNotOverlapChecks(t *testing.T) {

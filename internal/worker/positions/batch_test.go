@@ -47,6 +47,7 @@ func TestScannerStopsAfterFirstBatchWhenQueueRejectsTask(t *testing.T) {
 	)
 	metrics.EXPECT().StaleCheck(gomock.Any(), queued).Times(50)
 	metrics.EXPECT().StaleCheck(gomock.Any(), dropped)
+	metrics.EXPECT().RequestDropped(gomock.Any())
 	metrics.EXPECT().ScanRowsRead(gomock.Any(), int64(100))
 	metrics.EXPECT().ScanRowsRead(gomock.Any(), int64(0))
 	pool.check(t.Context())
@@ -70,6 +71,7 @@ func TestScannerRecordsEvictionAndEndsTick(t *testing.T) {
 	gomock.InOrder(
 		metrics.EXPECT().StaleCheck(gomock.Any(), queued),
 		metrics.EXPECT().StaleCheck(gomock.Any(), dropped),
+		metrics.EXPECT().RequestDropped(gomock.Any()),
 		metrics.EXPECT().ScanRowsRead(gomock.Any(), int64(100)),
 	)
 	pool.check(t.Context())

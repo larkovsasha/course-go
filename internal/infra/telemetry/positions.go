@@ -14,13 +14,14 @@ type positionPool interface {
 }
 
 type PositionMetrics struct {
-	meter    metric.Meter
-	checks   metric.Int64Counter
-	rowsRead metric.Int64Histogram
-	requests metric.Int64Counter
-	duration metric.Float64Histogram
-	queue    metric.Int64ObservableGauge
-	workers  metric.Int64ObservableGauge
+	meter     metric.Meter
+	checks    metric.Int64Counter
+	rowsRead  metric.Int64Histogram
+	requests  metric.Int64Counter
+	cancelled metric.Int64Counter
+	duration  metric.Float64Histogram
+	queue     metric.Int64ObservableGauge
+	workers   metric.Int64ObservableGauge
 }
 
 func NewPositionMetrics(provider metric.MeterProvider) (*PositionMetrics, error) {
@@ -37,6 +38,10 @@ func NewPositionMetrics(provider metric.MeterProvider) (*PositionMetrics, error)
 	if err != nil {
 		return nil, fmt.Errorf("create position request metric: %w", err)
 	}
+	cancelled, err := meter.Int64Counter("tripgo.position_requests.cancelled")
+	if err != nil {
+		return nil, fmt.Errorf("create cancelled position request metric: %w", err)
+	}
 	duration, err := meter.Float64Histogram("tripgo.position_requests.duration", metric.WithUnit("s"))
 	if err != nil {
 		return nil, fmt.Errorf("create position request duration metric: %w", err)
@@ -50,7 +55,14 @@ func NewPositionMetrics(provider metric.MeterProvider) (*PositionMetrics, error)
 		return nil, fmt.Errorf("create active position worker metric: %w", err)
 	}
 	return &PositionMetrics{
-		meter: meter, checks: checks, rowsRead: rowsRead, requests: requests, duration: duration, queue: queue, workers: workers,
+		meter:     meter,
+		checks:    checks,
+		rowsRead:  rowsRead,
+		requests:  requests,
+		cancelled: cancelled,
+		duration:  duration,
+		queue:     queue,
+		workers:   workers,
 	}, nil
 }
 
@@ -77,6 +89,10 @@ func (m *PositionMetrics) RequestFinished(ctx context.Context, result string, du
 	m.duration.Record(ctx, duration.Seconds(), attrs)
 }
 
+func (m *PositionMetrics) RequestDropped(ctx context.Context) {
+	m.requests.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "dropped")))
+}
+
 func (m *PositionMetrics) RequestCancelled(ctx context.Context) {
-	m.requests.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "cancelled")))
+	m.cancelled.Add(ctx, 1)
 }

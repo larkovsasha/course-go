@@ -31,13 +31,15 @@ func TestPositionMetrics(t *testing.T) {
 	metrics.ScanRowsRead(ctx, 250)
 	metrics.RequestFinished(ctx, "success", 350*time.Millisecond)
 	metrics.RequestFinished(ctx, "error", time.Second)
+	metrics.RequestDropped(ctx)
 	metrics.RequestCancelled(ctx)
 
 	data := readMetrics(t, reader)
 	assertPositionGauge(t, data, "tripgo.position_requests.queue.size", 10)
 	assertPositionGauge(t, data, "tripgo.position_requests.workers.active", 4)
 	assertPositionCounter(t, data, "tripgo.stale_checks", map[string]int64{"queued": 1, "duplicate": 1, "dropped": 1})
-	assertPositionCounter(t, data, "tripgo.position_requests", map[string]int64{"success": 1, "error": 1, "cancelled": 1})
+	assertPositionCounter(t, data, "tripgo.position_requests", map[string]int64{"success": 1, "error": 1, "dropped": 1})
+	assertPositionCounter(t, data, "tripgo.position_requests.cancelled", map[string]int64{"": 1})
 	const rowsName = "tripgo.stale_checks.rows_read"
 	rows, ok := data[rowsName].Data.(metricdata.Histogram[int64])
 	if !ok || len(rows.DataPoints) != 1 || rows.DataPoints[0].Count != 2 || rows.DataPoints[0].Sum != 350 {

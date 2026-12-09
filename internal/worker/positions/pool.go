@@ -2,7 +2,9 @@ package positions
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -118,17 +120,18 @@ func (p *Pool) check(ctx context.Context) {
 }
 
 func (p *Pool) enqueue(ctx context.Context, candidate trip.StaleTrip, span trace.SpanContext) bool {
-	result, rejected := p.queue.enqueue(&task{
+	result, discarded := p.queue.enqueue(&task{
 		tripID: candidate.TripID, driverID: candidate.DriverID, freshnessAt: candidate.FreshnessAt, scanSpan: span,
 	})
 	p.metrics.StaleCheck(ctx, result)
-	if rejected == nil {
+	if discarded == nil {
 		return false
 	}
 	if result == queued {
 		p.metrics.StaleCheck(ctx, dropped)
 	}
-	p.logger.WarnContext(ctx, "position request queue full", "trip_id", rejected.tripID)
+	p.metrics.RequestDropped(ctx)
+	p.logger.WarnContext(ctx, "position request queue full", "trip_id", discarded.tripID)
 	return true
 }
 
@@ -141,6 +144,18 @@ func (p *Pool) work(ctx context.Context) {
 func (p *Pool) process(ctx context.Context, task *task) {
 	ctx, span := p.tracer.Start(ctx, "positions.request", trace.WithNewRoot(), trace.WithLinks(trace.Link{SpanContext: task.scanSpan}))
 	defer span.End()
+
+	startedAt := time.Now()
+	defer func() {
+		if panicValue := recover(); panicValue != nil {
+			duration := time.Since(startedAt)
+			span.RecordError(fmt.Errorf("push request panicked: %v", panicValue))
+			span.SetStatus(codes.Error, "push request panicked")
+			p.logger.ErrorContext(ctx, "position request panicked", "trip_id", task.tripID,
+				"panic", panicValue, "stack", string(debug.Stack()))
+			p.metrics.RequestFinished(ctx, "error", duration)
+		}
+	}()
 
 	duration, err := p.request(ctx, task)
 	if err != nil {

@@ -132,6 +132,18 @@ func (mr *MockmetricsMockRecorder) RequestCancelled(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RequestCancelled", reflect.TypeOf((*Mockmetrics)(nil).RequestCancelled), ctx)
 }
 
+// RequestDropped mocks base method.
+func (m *Mockmetrics) RequestDropped(ctx context.Context) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "RequestDropped", ctx)
+}
+
+// RequestDropped indicates an expected call of RequestDropped.
+func (mr *MockmetricsMockRecorder) RequestDropped(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RequestDropped", reflect.TypeOf((*Mockmetrics)(nil).RequestDropped), ctx)
+}
+
 // RequestFinished mocks base method.
 func (m *Mockmetrics) RequestFinished(ctx context.Context, result string, duration time.Duration) {
 	m.ctrl.T.Helper()
